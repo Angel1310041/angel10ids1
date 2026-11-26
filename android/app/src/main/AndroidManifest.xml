@@ -5,7 +5,7 @@
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <application
-        android:label="angel10ids1"
+        android:label="Gestión de Clientes UTTEC"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity
