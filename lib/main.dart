@@ -9,13 +9,23 @@ import 'package:flutter_contacts/flutter_contacts.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'firebase_options.dart';
+
+// Notificador global para el cambio dinamico de tema (Modo Claro / Oscuro)
+final ValueNotifier<ThemeMode> themeNotifier = ValueNotifier(ThemeMode.light);
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp(
     options: DefaultFirebaseOptions.currentPlatform,
   );
+
+  // Cargar preferencia de modo oscuro desde SharedPreferences
+  final prefs = await SharedPreferences.getInstance();
+  final bool isDark = prefs.getBool('is_dark_mode') ?? false;
+  themeNotifier.value = isDark ? ThemeMode.dark : ThemeMode.light;
+
   runApp(const MyApp());
 }
 
@@ -24,14 +34,30 @@ class MyApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Gestión de Clientes',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: Colors.blue),
-        useMaterial3: true,
-      ),
-      home: const AuthWrapper(),
+    return ValueListenableBuilder<ThemeMode>(
+      valueListenable: themeNotifier,
+      builder: (context, currentMode, child) {
+        return MaterialApp(
+          title: 'Gestión de Clientes',
+          debugShowCheckedModeBanner: false,
+          themeMode: currentMode,
+          theme: ThemeData(
+            colorScheme: ColorScheme.fromSeed(
+              seedColor: Colors.blue,
+              brightness: Brightness.light,
+            ),
+            useMaterial3: true,
+          ),
+          darkTheme: ThemeData(
+            colorScheme: ColorScheme.fromSeed(
+              seedColor: Colors.blue,
+              brightness: Brightness.dark,
+            ),
+            useMaterial3: true,
+          ),
+          home: const AuthWrapper(),
+        );
+      },
     );
   }
 }
@@ -93,12 +119,37 @@ class _LoginPageState extends State<LoginPage> {
   final TextEditingController _emailController = TextEditingController();
   final TextEditingController _passwordController = TextEditingController();
   bool _isLoading = false;
+  String _versionInfo = 'Obteniendo versión...';
+
+  @override
+  void initState() {
+    super.initState();
+    _loadPackageInfo();
+  }
 
   @override
   void dispose() {
     _emailController.dispose();
     _passwordController.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadPackageInfo() async {
+    try {
+      final packageInfo = await PackageInfo.fromPlatform();
+      if (mounted) {
+        setState(() {
+          _versionInfo =
+              'Versión ${packageInfo.version} - ${packageInfo.buildNumber}';
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _versionInfo = 'Versión 5.0.1 - 50';
+        });
+      }
+    }
   }
 
   Future<void> _login() async {
@@ -111,7 +162,6 @@ class _LoginPageState extends State<LoginPage> {
           password: _passwordController.text.trim(),
         );
 
-        // Guardar sesión persistente en SharedPreferences
         final prefs = await SharedPreferences.getInstance();
         await prefs.setBool('is_logged_in', true);
         await prefs.setString('user_email', userCredential.user?.email ?? '');
@@ -241,18 +291,23 @@ class _LoginPageState extends State<LoginPage> {
                 ),
                 const SizedBox(height: 24),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                   decoration: BoxDecoration(
-                    color: Colors.blue.shade50,
+                    color: Theme.of(context).colorScheme.primaryContainer,
                     borderRadius: BorderRadius.circular(15),
-                    border: Border.all(color: Colors.blue.shade200),
+                    border: Border.all(
+                      color: Theme.of(context)
+                          .colorScheme
+                          .primary
+                          .withAlpha(76),
+                    ),
                   ),
-                  child: const Text(
-                    'Versión 5.0.1 - 50',
+                  child: Text(
+                    _versionInfo,
                     style: TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.bold,
-                      color: Colors.blue,
+                      color: Theme.of(context).colorScheme.onPrimaryContainer,
                     ),
                   ),
                 ),
@@ -317,7 +372,6 @@ class _RegisterPageState extends State<RegisterPage> {
             'createdAt': FieldValue.serverTimestamp(),
           });
 
-          // Guardar sesión en SharedPreferences
           final prefs = await SharedPreferences.getInstance();
           await prefs.setBool('is_logged_in', true);
           await prefs.setString('user_email', user.email ?? '');
@@ -500,18 +554,39 @@ class _HomePageState extends State<HomePage> {
       'Escáner QR y Código de Barras',
     ];
 
+    final isDarkMode = themeNotifier.value == ThemeMode.dark;
+
     return Scaffold(
       appBar: AppBar(
         title: Text(titles[_selectedIndex]),
-        backgroundColor: Colors.blue,
+        backgroundColor: isDarkMode ? Colors.grey.shade900 : Colors.blue,
         foregroundColor: Colors.white,
+        actions: [
+          IconButton(
+            icon: Icon(
+              isDarkMode ? Icons.wb_sunny : Icons.nightlight_round,
+              color: isDarkMode ? Colors.amber : Colors.white,
+            ),
+            tooltip: isDarkMode ? 'Modo Claro' : 'Modo Oscuro',
+            onPressed: () async {
+              final newMode = isDarkMode ? ThemeMode.light : ThemeMode.dark;
+              setState(() {
+                themeNotifier.value = newMode;
+              });
+              final prefs = await SharedPreferences.getInstance();
+              await prefs.setBool('is_dark_mode', newMode == ThemeMode.dark);
+            },
+          ),
+        ],
       ),
       drawer: Drawer(
         child: ListView(
           padding: EdgeInsets.zero,
           children: [
             UserAccountsDrawerHeader(
-              decoration: const BoxDecoration(color: Colors.blue),
+              decoration: BoxDecoration(
+                color: isDarkMode ? Colors.grey.shade900 : Colors.blue,
+              ),
               accountName: Text(
                 user?.displayName ?? 'Usuario',
                 style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
@@ -585,13 +660,29 @@ class _HomePageState extends State<HomePage> {
               },
             ),
             const Divider(),
+            SwitchListTile(
+              secondary: Icon(
+                isDarkMode ? Icons.dark_mode : Icons.light_mode,
+                color: isDarkMode ? Colors.amber : Colors.blue,
+              ),
+              title: const Text('Modo Oscuro'),
+              value: isDarkMode,
+              onChanged: (bool value) async {
+                final newMode = value ? ThemeMode.dark : ThemeMode.light;
+                setState(() {
+                  themeNotifier.value = newMode;
+                });
+                final prefs = await SharedPreferences.getInstance();
+                await prefs.setBool('is_dark_mode', value);
+              },
+            ),
+            const Divider(),
             ListTile(
               leading: const Icon(Icons.logout, color: Colors.red),
               title: const Text('Cerrar Sesión', style: TextStyle(color: Colors.red)),
               onTap: () async {
                 Navigator.pop(context);
 
-                // Limpiar la sesión guardada en SharedPreferences
                 final prefs = await SharedPreferences.getInstance();
                 await prefs.remove('is_logged_in');
                 await prefs.remove('user_email');
@@ -675,7 +766,7 @@ class _HomePageState extends State<HomePage> {
                               const Icon(Icons.group, size: 36, color: Colors.blue),
                               const SizedBox(height: 8),
                               const Text('Clientes',
-                                  style: TextStyle(fontWeight: FontWeight.bold)),
+                                  style: TextStyle(fontWeight: FontWeight.bold, color: Colors.black)),
                               const SizedBox(height: 4),
                               Text('$totalClientes registrados',
                                   style: const TextStyle(color: Colors.black54)),
@@ -707,7 +798,7 @@ class _HomePageState extends State<HomePage> {
                               const Icon(Icons.category, size: 36, color: Colors.indigo),
                               const SizedBox(height: 8),
                               const Text('Clasificaciones',
-                                  style: TextStyle(fontWeight: FontWeight.bold)),
+                                  style: TextStyle(fontWeight: FontWeight.bold, color: Colors.black)),
                               const SizedBox(height: 4),
                               Text('$totalCat registradas',
                                   style: const TextStyle(color: Colors.black54)),
@@ -727,8 +818,10 @@ class _HomePageState extends State<HomePage> {
             elevation: 2,
             child: ListTile(
               leading: const Icon(Icons.catching_pokemon, size: 40, color: Colors.redAccent),
-              title: const Text('APIs REST Pokémon'),
-              subtitle: const Text('Explora Pokémon consumiendo PokéAPI en tiempo real.'),
+              title: const Text('APIs REST Pokémon',
+                  style: TextStyle(fontWeight: FontWeight.bold, color: Colors.black)),
+              subtitle: const Text('Explora Pokémon consumiendo PokéAPI en tiempo real.',
+                  style: TextStyle(color: Colors.black87)),
               trailing: ElevatedButton(
                 style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent),
                 onPressed: () => setState(() => _selectedIndex = 3),
@@ -742,8 +835,10 @@ class _HomePageState extends State<HomePage> {
             elevation: 2,
             child: ListTile(
               leading: const Icon(Icons.contacts, size: 40, color: Colors.green),
-              title: const Text('Contactos UTTEC'),
-              subtitle: const Text('Accede a los contactos del dispositivo y envía mensajes de bienvenida por WhatsApp.'),
+              title: const Text('Contactos UTTEC',
+                  style: TextStyle(fontWeight: FontWeight.bold, color: Colors.black)),
+              subtitle: const Text('Accede a los contactos del dispositivo y envía mensajes de bienvenida por WhatsApp.',
+                  style: TextStyle(color: Colors.black87)),
               trailing: ElevatedButton(
                 style: ElevatedButton.styleFrom(backgroundColor: Colors.green),
                 onPressed: () => setState(() => _selectedIndex = 4),
@@ -757,8 +852,10 @@ class _HomePageState extends State<HomePage> {
             elevation: 2,
             child: ListTile(
               leading: const Icon(Icons.qr_code_scanner, size: 40, color: Colors.purple),
-              title: const Text('Escáner QR / Barras'),
-              subtitle: const Text('Escanea códigos QR de la universidad y códigos de barras con la cámara.'),
+              title: const Text('Escáner QR / Barras',
+                  style: TextStyle(fontWeight: FontWeight.bold, color: Colors.black)),
+              subtitle: const Text('Escanea códigos QR de la universidad y códigos de barras con la cámara.',
+                  style: TextStyle(color: Colors.black87)),
               trailing: ElevatedButton(
                 style: ElevatedButton.styleFrom(backgroundColor: Colors.purple),
                 onPressed: () => setState(() => _selectedIndex = 5),
@@ -2848,6 +2945,7 @@ class _ScannerViewState extends State<ScannerView> {
                           style: TextStyle(
                             fontSize: 18,
                             fontWeight: FontWeight.bold,
+                            color: Colors.black,
                           ),
                         ),
                       ],
@@ -2891,6 +2989,7 @@ class _ScannerViewState extends State<ScannerView> {
                       style: const TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.bold,
+                        color: Colors.black,
                       ),
                     ),
                     const SizedBox(height: 20),
